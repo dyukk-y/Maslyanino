@@ -42,12 +42,13 @@ class Http:
             self._last[host] = time.monotonic()
 
     async def request(
-        self, method: str, url: str, *, proxy: str = "", follow: bool = False, **kw
+        self, method: str, url: str, *, proxy: str = "", follow: bool = False, tries: int = 0, **kw
     ) -> httpx.Response:
         """Возвращает ответ 2xx/3xx/404. Остальное — CollectError после повторов."""
         host = httpx.URL(url).host
         error: CollectError = CollectError(f"{host}: нет ответа")
-        for attempt in range(self.retries):
+        tries = tries or self.retries
+        for attempt in range(tries):
             await self._wait_turn(host)
             try:
                 resp = await self._client(proxy).request(method, url, follow_redirects=follow, **kw)
@@ -67,7 +68,7 @@ class Http:
                     raise AccessDenied(f"{host}: доступ запрещён (код {resp.status_code})")
                 else:
                     error = CollectError(f"{host}: сервер отвечает ошибкой {resp.status_code}")
-            if attempt + 1 < self.retries:
+            if attempt + 1 < tries:
                 delay = getattr(error, "retry_after", 0) or 2**attempt
                 await asyncio.sleep(min(delay, 60) * (1 + random.random() * 0.3) * self.min_gap)
         raise error

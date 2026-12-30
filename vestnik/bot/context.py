@@ -2,10 +2,12 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from html import escape
 
+import httpx
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import InlineKeyboardMarkup
@@ -32,6 +34,8 @@ class App:
 
     ask_topic: Callable[[str, dict[str, str]], Awaitable[Choice | None]] | None = None  # языковая модель
 
+    # (сервер, прокси) → (неудач подряд, до какого времени не трогать)
+    dead_images: dict[tuple[str, str], tuple[int, float]] = field(default_factory=dict)
     _tasks: set = field(default_factory=set)
 
     def spawn(self, coro) -> None:
@@ -48,7 +52,8 @@ class App:
         with self.db.session() as s:
             return roles.can(s, user_id, self.owner, permission)
 
-    async def fetch_image(self, url: str) -> bytes | None:
+    async def fetch_image(self, url: str, proxy: str = "") -> bytes | None:
+        """Картинка необязательна: одна попытка, а молчащий сервер картинок на время пропускаем."""
         if url.startswith("tg:"):
             try:
                 return (await self.bot.download(url[3:])).read()
@@ -62,11 +67,17 @@ class App:
             except CollectError as e:
                 log.info("картинка не загружена: %s", e)
                 return None
+        host = (httpx.URL(url).host, proxy)
+        fails, until = self.dead_images.get(host, (0, 0.0))
+        if time.monotonic() < until:
+            return None
         try:
-            resp = await self.registry.http.request("GET", url, follow=True)
+            resp = await self.registry.http.request("GET", url, proxy=proxy, follow=True, tries=1, timeout=10)
         except CollectError as e:
             log.info("картинка не загружена: %s", e)
+            self.dead_images[host] = (fails + 1, time.monotonic() + 600 if fails >= 2 else 0.0)
             return None
+        self.dead_images.pop(host, None)
         ok = resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/")
         return resp.content if ok else None
 

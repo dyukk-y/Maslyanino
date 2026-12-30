@@ -1,11 +1,13 @@
 """Ошибки, найденные на настоящих постах. Тексты переписаны, имена выдуманы."""
 
 import pytest
-from helpers import raw
+from helpers import raw, setup
 
+from vestnik.db.models import Post, PostStatus
 from vestnik.pipeline import ads, forbidden
 from vestnik.pipeline.engine import Context, SourceRules, process
 from vestnik.pipeline.topics import choose
+from vestnik.services import intake
 
 PAD = " Подробности на сайте администрации Маслянинского округа." * 6
 
@@ -77,3 +79,39 @@ def test_regional_repost_goes_to_a_person_only_from_local_source():
 def test_warning_words_do_not_whitewash_scam():
     text = "Без вложений! Мы не мошенники, доход от 50 000 рублей в неделю. " + "Пиши в личку. " * 20
     assert ads.judge(text).score >= 70
+
+
+def test_link_to_another_channel_adds_ad_points():
+    text = "Новости округа читайте тут https://t.me/other_channel"
+    alien = process(raw(text), Context())
+    assert "ссылка на другой канал +15" in ads.judge(text, other_channels=1).reasons and alien.ad_score >= 15
+    own = process(raw(text, platform="tg", source="other_channel"), Context())
+    assert own.ad_score < alien.ad_score
+
+
+async def test_old_post_raised_again(db):
+    """Через неделю окно дублей закрыто, но поднятая старая запись всё равно не выходит."""
+    sid = setup(db)
+    text = "В Маслянино открыли каток у Дома культуры, вход свободный"
+    await intake.take(db, sid, [raw(text, hours_ago=24 * 10)], False)
+    await intake.take(db, sid, [raw(text)], False)
+    with db.session() as s:
+        last = s.query(Post).order_by(Post.id.desc()).first()
+        assert last.status == PostStatus.REJECTED and "повторно поднятая" in last.reasons[0]
+
+
+async def test_same_text_after_three_days_is_a_duplicate(db):
+    sid = setup(db)
+    text = "В Маслянино открыли каток у Дома культуры, вход свободный"
+    await intake.take(db, sid, [raw(text, hours_ago=24 * 3)], False)
+    await intake.take(db, sid, [raw(text)], False)
+    with db.session() as s:
+        last = s.query(Post).order_by(Post.id.desc()).first()
+        assert last.status == PostStatus.DUPLICATE and last.duplicate_of
+
+
+def test_urgent_leaves_own_topic_only_by_switch():
+    text = "Экстренное предупреждение: в Маслянино ожидается паводок, угроза подтопления"
+    for switch, topic in ((True, "urgent"), (False, "own1")):
+        source = SourceRules(topic_key="own1", urgent_to_mixed=switch)
+        assert process(raw(text), Context(source=source)).topic == topic

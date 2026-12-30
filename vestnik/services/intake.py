@@ -22,7 +22,7 @@ from vestnik.services.polling import commit_cursor
 from vestnik.services.topics import by_key
 
 log = logging.getLogger(__name__)
-FetchImage = Callable[[str], Awaitable[bytes | None]]
+FetchImage = Callable[[str, str], Awaitable[bytes | None]]  # ссылка, прокси источника
 AskTopic = Callable[[str, dict[str, str]], Awaitable[Choice | None]]
 LIVE = (PostStatus.ARCHIVED, PostStatus.PREVIEW, PostStatus.REVIEW, PostStatus.QUEUED, PostStatus.PUBLISHED)
 
@@ -135,8 +135,10 @@ def save(
         post.status = PostStatus.DUPLICATE
     elif archive:
         # спорное старьё в поиск не попадает: его никто не проверит
-        post.status = PostStatus.ARCHIVED if d.status == "ok" else PostStatus.REJECTED
-        post.stage = "архив" if d.status == "ok" else d.stage
+        # но если неясна только тема, для поиска это не помеха
+        fine = d.status == "ok" or (d.topic_unsure and len(d.reasons) == 1)
+        post.status = PostStatus.ARCHIVED if fine else PostStatus.REJECTED
+        post.stage = "архив" if fine else d.stage
     else:
         mode = effective_mode(s, source)
         if mode == "dry_run":
@@ -192,6 +194,7 @@ async def take(
         fresh_from = now() - timedelta(hours=settings.get(s, "fresh_hours"))
         limit = settings.get(s, "first_import_limit")
         gossipy = is_gossipy(s, source_id, posts)
+        proxy = s.get(Source, source_id).proxy
     # закреп при подключении обычно старый, в группу его не берём
     fresh = [p for p in posts if p.published_at >= fresh_from and not (first_time and p.is_pinned)]
     allowed = {p.ext_id for p in fresh}
@@ -200,7 +203,7 @@ async def take(
         # с конца: в группу попадут самые свежие из прошедших фильтры
         posts = sorted(posts, key=lambda p: p.published_at, reverse=True)
     for raw in posts:
-        img = await _hash_first_photo(raw, fetch_image)
+        img = await _hash_first_photo(raw, fetch_image, proxy)
         hint = await _topic_hint(db, source_id, raw, img, ask_topic) if raw.ext_id in allowed else None
         # разбор и запись идут без ожиданий между ними: иначе один пост с двух площадок вышел бы дважды
         with db.session() as s:
@@ -237,9 +240,9 @@ async def _topic_hint(
     return await ask(d.text, names)
 
 
-async def _hash_first_photo(raw: RawPost, fetch_image: FetchImage | None) -> str:
+async def _hash_first_photo(raw: RawPost, fetch_image: FetchImage | None, proxy: str) -> str:
     url = next((m.url for m in raw.media if m.kind == "photo" and m.url), "")
     if not url or fetch_image is None:
         return ""
-    data = await fetch_image(url)
+    data = await fetch_image(url, proxy)
     return image_hash(data) if data else ""

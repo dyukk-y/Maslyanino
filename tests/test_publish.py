@@ -12,7 +12,7 @@ from fake_tg import GROUP, OWNER, USER
 from helpers import raw, setup
 
 from vestnik.app import poll_source, publish_once
-from vestnik.collectors.base import Media
+from vestnik.collectors.base import CollectError, Media
 from vestnik.db.models import Post, PostStatus, Publication, PubState, Topic, now
 from vestnik.services import intake, queue, settings
 from vestnik.services.topics import by_key
@@ -108,7 +108,7 @@ async def test_bot_without_rights_stops_everything(world, feed, err):
 
 
 async def test_photo_and_album_with_mark(world, feed, monkeypatch):
-    async def image(url):
+    async def image(url, proxy=""):
         return b"img"
 
     monkeypatch.setattr(world.app, "fetch_image", image)
@@ -127,7 +127,7 @@ async def test_photo_and_album_with_mark(world, feed, monkeypatch):
 
 
 async def test_bad_photo_falls_back_to_text(world, feed, monkeypatch):
-    async def image(url):
+    async def image(url, proxy=""):
         return b"img"
 
     monkeypatch.setattr(world.app, "fetch_image", image)
@@ -192,3 +192,19 @@ async def test_bind_existing_topic(world):
     with world.db.session() as s:
         assert by_key(s, "news").thread_id == 77
         assert s.query(Topic).filter_by(title="Школьные новости").one().thread_id is None
+
+
+async def test_dead_image_server_does_not_slow_down_reading(world):
+    """Сервер картинок бывает недоступен из России: три неудачи, и десять минут его не трогаем."""
+    calls = []
+
+    class Http:
+        async def request(self, method, url, **kw):
+            calls.append(kw)
+            raise CollectError("нет связи")
+
+    world.app.registry.http = Http()
+    for i in range(10):
+        assert await world.app.fetch_image(f"https://cdn.test/{i}", "socks5://p:1") is None
+    assert len(calls) == 3 and calls[0]["tries"] == 1 and calls[0]["proxy"] == "socks5://p:1"
+    assert await world.app.fetch_image("https://other.test/1") is None and len(calls) == 4

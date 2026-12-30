@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from vestnik.collectors.base import RawPost
+from vestnik.collectors.links import find_links
 from vestnik.pipeline import ads, forbidden, junk, locality, topics
 from vestnik.pipeline.clean import clean
 from vestnik.pipeline.dedup import Known, find_duplicate
@@ -72,13 +73,19 @@ def process(raw: RawPost, ctx: Context) -> Decision:
         return _stop(d, "rejected", "стоп-слово", [f"стоп-слово источника «{sw}»"])
 
     label = ctx.labelled(d.text_hash) if d.text_hash else None
+    own = (raw.platform, src.ext_id or raw.source_ext_id)
+    channels = [
+        x for x in find_links("\n".join([raw.text, *raw.links])) if x[0] in ("tg", "max") and x != own
+    ]
+    repeats = ctx.repeats(d.text_hash)
     verdict = ads.judge(
         raw.text,
         raw.links,
         marked=raw.is_ad,
         media_kinds=kinds,
         trust=src.trust,
-        repeats=ctx.repeats(d.text_hash),
+        repeats=repeats,
+        other_channels=len(channels),
         learned=ctx.learned,
     )
     d.ad_score = 100 if label is True else 0 if label is False else verdict.score
@@ -103,6 +110,10 @@ def process(raw: RawPost, ctx: Context) -> Decision:
     if dup is not None:
         d.duplicate_of = dup
         return _stop(d, "duplicate", "дубль", ["такой пост уже есть"])
+    if repeats and label is None:
+        return _stop(
+            d, "rejected", "мусор", ["повторно поднятая запись: этот текст уже был в последние 30 дней"]
+        )
 
     d.text, hidden = forbidden.hide_contacts(d.text)
 

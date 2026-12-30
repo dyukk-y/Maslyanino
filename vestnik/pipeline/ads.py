@@ -234,6 +234,7 @@ def judge(
     media_kinds: list[str] = (),
     trust: int = 1,
     repeats: int = 0,
+    other_channels: int = 0,
     learned: dict[str, int] | None = None,
 ) -> AdVerdict:
     """`repeats` — сколько раз такой же текст уже выходил, `learned` — веса фраз от модераторов."""
@@ -274,6 +275,9 @@ def judge(
     if len(re.findall(r"\d[\d ]*\s?(?:руб|р\b|₽)", t)) >= 4:
         v.score += 15
         v.reasons.append("похоже на прайс +15")
+    if other_channels:
+        v.score += 15
+        v.reasons.append("ссылка на другой канал +15")
     if repeats:
         points = min(15 * repeats, 30)
         v.score += points

@@ -25,7 +25,7 @@ from vestnik.services.topics import marks_for
 log = logging.getLogger(__name__)
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 MAX_PHOTOS = 10
-FetchImage = Callable[[str], Awaitable[bytes | None]]
+FetchImage = Callable[[str, str], Awaitable[bytes | None]]  # ссылка, прокси источника
 
 
 @dataclass(slots=True)
@@ -75,14 +75,14 @@ async def publish(
             _back_to_review(pub, why)
             return Sent(False, f"Пост №{post.id} не вышел: {why}.", post.id)
         thread, topic_id, topic_title = topic.thread_id, topic.id, topic.title
-        photos = _photos(post)
+        photos, proxy = _photos(post), post.source.proxy if post.source else ""
         title, body, marks, post_id = post.title, post.body, marks_for(s, post), post.id
 
     files = []
     for ref in photos:
         if ref.startswith("tg:"):
             files.append(ref[3:])  # фото жителя уже лежит в Telegram
-        elif fetch_image and (data := await fetch_image(ref)):
+        elif fetch_image and (data := await fetch_image(ref, proxy)):
             files.append(BufferedInputFile(data, "photo.jpg"))
 
     try:
