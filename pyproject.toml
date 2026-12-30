@@ -30,7 +30,7 @@ build-backend = "setuptools.build_meta"
 include = ["vestnik*"]
 
 [tool.setuptools.package-data]
-vestnik = ["db/migrations/*.mako"]
+vestnik = ["db/migrations/*.mako", "db/migrations/*.py", "db/migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
