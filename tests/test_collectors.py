@@ -250,6 +250,96 @@ async def test_max_format_changed(fake_http):
             await MaxCollector(fake_http(lambda r, b=body: httpx.Response(200, text=b))).check("chan")
 
 
+def live_page(*posts):
+    """Настоящая форма ответа max.ru, декабрь 2026."""
+    channel = {"title": "Администрация", "participantsCount": 637, "channelId": 1, "isVerified": False}
+    return max_page({"linkInfo": {"channel": channel, "posts": list(posts)}, "isBot": True})
+
+
+def live_post(post_id, text, minute, kinds=()):
+    at = f"2026-12-30T10:{minute:02}:26.947Z"
+    return {
+        "id": 117874708116087470 + minute,
+        "link": f"https://max.ru/chan/{post_id}",
+        "createdAt": at,
+        "updatedAt": at,
+        "text": text,
+        "markup": [],
+        "attachment": [
+            {"id": "x", "attachmentType": k, "url": "https://i.oneme.ru/i?r=1", "width": 5} for k in kinds
+        ],
+        "isForward": False,
+    }
+
+
+MAX_404 = '{"type":"data","nodes":[null,{"type":"error","error":{"message":"Not found"},"status":404},null]}'
+MAX_LIST = """<html><head><meta property="og:title" content="Администрация"></head><body>
+<section class="channel-posts"><ul>
+<li><a class="channel-post" href="https://max.ru/chan/bbb"><p><img src="https://i.oneme.ru/2"><span>Начало длинного…</span></p>
+<time datetime="2026-12-30T13:08:26+03:00">30 декабря</time></a></li>
+<li><a class="channel-post" href="https://max.ru/chan/aaa"><p><span>Короткий</span></p>
+<time datetime="2026-12-29T13:08:26+03:00">29 декабря</time></a></li></ul></section></body></html>"""
+MAX_POST = """<html><body><div class="card"><a href="max://max.ru/chan/bbb">Перейти</a>
+<time datetime="2026-12-30T13:08:26+03:00">30 декабря</time>
+<p class="paragraph">Начало длинного поста</p><p class="paragraph">и его<br>конец</p>
+<img class="photo" src="https://i.oneme.ru/2"><img class="photo" src="https://i.oneme.ru/3"></div>
+<section class="channel-posts"></section></body></html>"""
+MAX_GONE = """<html><body><div class="card"><a href="max://max.ru/chan/ccc">Перейти</a></div>
+<section class="channel-posts"></section></body></html>"""
+
+
+async def test_max_live_shape(fake_http):
+    page = live_page(
+        live_post("bbb", "второй", 9, ["PHOTO", "PHOTO"]), live_post("aaa", "первый", 1, ["VIDEO"])
+    )
+    c = MaxCollector(fake_http(lambda r: httpx.Response(200, text=page)))
+    first, second = await c.fetch_new("chan")
+    assert (first.ext_id, second.ext_id, second.url) == ("aaa", "bbb", "https://max.ru/chan/bbb")
+    assert [m.kind for m in first.media + second.media] == ["video", "photo", "photo"]
+    # удалённый пост: MAX отвечает кодом 200 и страницей канала
+    assert await c.fetch_one("chan", "ccc") is None
+
+
+async def test_max_missing_channel_answers_200(fake_http):
+    c = MaxCollector(fake_http(lambda r: httpx.Response(200, text=MAX_404)))
+    with pytest.raises(AccessDenied):
+        await c.check("chan")
+    assert await c.fetch_one("chan", "aaa") is None
+
+
+async def test_max_falls_back_to_plain_page(fake_http):
+    pages = {"/chan": MAX_LIST, "/chan/bbb": MAX_POST, "/chan/ccc": MAX_GONE}
+
+    def handler(req):
+        return httpx.Response(200, text=pages.get(req.url.path, "формат сменился"))
+
+    c = MaxCollector(fake_http(handler))
+    short, long = await c.fetch_new("chan")
+    assert (short.ext_id, short.text) == ("aaa", "Короткий")
+    # на странице канала текст обрезан, поэтому пост дочитан целиком
+    assert long.text == "Начало длинного поста\n\nи его\nконец" and len(long.media) == 2
+    assert await c.fetch_one("chan", "ccc") is None
+
+
+async def test_telegram_first_page_of_small_channel(fake_http):
+    """Листаем к началу маленького канала: пустая страница — это конец, а не сломанная вёрстка."""
+    head = '<div class="tgme_channel_info_header_title"><span>Новости</span></div><section class="tgme_channel_history">'
+    post = (
+        '<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="news/7">'
+        '<div class="tgme_widget_message_text">Привет</div><a class="tgme_widget_message_date">'
+        '<time datetime="2026-12-30T10:00:00+00:00"></time></a></div></div>'
+    )
+    empty = (
+        '<div class="tgme_widget_message_wrap"><div class="tme_no_messages_found">No posts found</div></div>'
+    )
+
+    def handler(req):
+        return httpx.Response(200, text=head + (empty if "before" in req.url.params else post) + "</section>")
+
+    posts = await TelegramCollector(fake_http(handler)).fetch_new("news")
+    assert [p.ext_id for p in posts] == ["7"]
+
+
 # --- сеть ---
 
 

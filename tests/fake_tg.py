@@ -111,6 +111,7 @@ class World:
         self.dp = make_dispatcher(self.app)
         self.db = self.app.db
         self._ids = count(1)
+        self.set(night_from=0, night_to=0)  # иначе после 23:00 по Новосибирску тесты ждали бы утра
 
     def set(self, **values):
         with self.db.session() as s:

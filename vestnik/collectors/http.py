@@ -8,9 +8,8 @@ import httpx
 
 from vestnik.collectors.base import AccessDenied, CollectError, RateLimited
 
-USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
-)
+# называемся программой: MAX в этом случае отдаёт посты прямо в странице и честный код 404
+USER_AGENT = "VestnikBot/0.1 (local news reader)"
 MAX_BYTES = 8 * 1024 * 1024
 
 

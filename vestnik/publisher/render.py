@@ -9,6 +9,7 @@ from vestnik.pipeline.text import PHONE, low, sentences
 
 MESSAGE_LIMIT, CAPTION_LIMIT = 4096, 1024
 TITLE_MAX = 90
+SENTENCE_MAX = 160  # целая фраза чуть длиннее лучше обрывка
 FULL_TEXT = 600  # до этой длины пост идёт целиком
 SHORT_TEXT = 700  # длиннее не бывает у краткой версии
 
@@ -39,13 +40,21 @@ def split_title(text: str) -> tuple[str, str]:
     parts = sentences(text)
     if parts and len(parts[0]) <= TITLE_MAX:
         return _title(parts[0]), text[text.find(parts[0]) + len(parts[0]) :].strip()
-    # длинная фраза: режем по запятой, тире или двоеточию, иначе по слову
+    # длинная фраза: режем там, где кончается мысль. «Во вторник, 5 января» резать по запятой нельзя
     head = text[: TITLE_MAX + 1].split("\n")[0]
-    cuts = [m.start() for m in re.finditer(r"(?:,|:|;| [—–-]) ", head) if m.start() >= 25]
+    cuts = [
+        m.start()
+        for m in re.finditer(
+            r"(?:,(?= (?:где|котор|чтобы|а|но|поэтому|так как|если)\w*)|:|;| [—–](?! \d)) ", head
+        )
+        if m.start() >= 25
+    ]
     if cuts:
         cut = cuts[-1]
         rest = text[cut:].lstrip(" ,:;—–-")
         return _title(text[:cut]), rest[:1].upper() + rest[1:]
+    if parts and len(parts[0]) <= SENTENCE_MAX:
+        return _title(parts[0]), text[text.find(parts[0]) + len(parts[0]) :].strip()
     cut = head.rfind(" ")
     return _title(text[:cut]) + "…", "…" + text[cut:].strip()
 

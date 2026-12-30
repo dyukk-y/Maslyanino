@@ -1,9 +1,10 @@
 """MAX: открытый канал без входа — `max.ru/<имя>/__data.json`, запасной путь — HTML-страница.
 
-Имена полей на странице нигде не описаны, поэтому каждое поле ищется среди нескольких вариантов,
-а если обязательных полей нет — это LayoutChanged, а не «нет новостей».
+Имена полей сверены с живой страницей в декабре 2026, но нигде не описаны, поэтому каждое поле
+ищется среди нескольких вариантов, а если обязательных полей нет — это LayoutChanged, а не «нет новостей».
 """
 
+import logging
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -14,12 +15,15 @@ from selectolax.lexbor import LexborHTMLParser
 from vestnik.collectors.base import AccessDenied, LayoutChanged, Media, RawPost, SourceInfo, cursor_int
 from vestnik.collectors.devalue import parse_data_json
 from vestnik.collectors.http import Http
+from vestnik.collectors.telegram import node_text
+
+log = logging.getLogger(__name__)
 
 ID = ("id", "messageId", "mid", "seq")
 URL = ("url", "shareUrl", "permalink", "link")
 TIME = ("time", "timestamp", "createdAt", "created_at", "createTime", "date")
 EDITED = ("updateTime", "editedAt", "updatedAt", "updated_at", "editTime")
-ATTACHES = ("attaches", "attachments", "media")
+ATTACHES = ("attachment", "attaches", "attachments", "media")  # на живой странице — attachment, списком
 FORWARD = ("isForwarded", "isForward", "forwarded", "forward", "forwardedFrom")
 KINDS = {
     "photo": "photo",
@@ -30,6 +34,10 @@ KINDS = {
     "poll": "poll",
     "share": "link",
 }
+
+
+# удалённый пост и чужое имя приходят с кодом 200, а ошибка лежит внутри
+NOT_FOUND = re.compile(r'"type":"error","error":\{[^{}]*\},"status":404')
 
 
 def _first(obj: dict, names: tuple[str, ...]) -> Any:
@@ -72,7 +80,7 @@ def _media(obj: dict) -> list[Media]:
     for a in _first(obj, ATTACHES) or []:
         if not isinstance(a, dict):
             continue
-        kind = KINDS.get(str(a.get("_type") or a.get("type") or a.get("kind") or "").lower())
+        kind = KINDS.get(str(_first(a, ("attachmentType", "_type", "type", "kind")) or "").lower())
         body = a.get("payload") if isinstance(a.get("payload"), dict) else a
         url = _first(body, ("url", "baseUrl", "src", "photoUrl")) or ""
         if kind:
@@ -144,6 +152,56 @@ def stamp(post: RawPost) -> int:
     return int(post.published_at.timestamp() * 1000)
 
 
+def parse_html(html: str, name: str) -> tuple[str, list[RawPost]]:
+    """Запасной путь: посты прямо из страницы. Видно только первое фото, правки не видны."""
+    tree = LexborHTMLParser(html)
+    title = tree.css_first('meta[property="og:title"]')
+    posts = []
+    for a in tree.css(f'a[href*="/{name}/"]'):
+        stamp_node, url = a.css_first("time[datetime]"), a.attributes.get("href") or ""
+        at = _time(stamp_node.attributes.get("datetime")) if stamp_node else None
+        if at is None:
+            continue
+        body, image = a.css_first("p"), a.css_first("p img[src]")
+        text = body.text(strip=True) if body else ""
+        posts.append(
+            RawPost(
+                platform="max",
+                source_ext_id=name,
+                ext_id=url.rstrip("/").rpartition("/")[2],
+                url=url if url.startswith("http") else f"https://max.ru{url}",
+                published_at=at,
+                text=text,
+                links=re.findall(r"https?://\S+", text),
+                media=[Media("photo", image.attributes.get("src") or "")] if image else [],
+            )
+        )
+    if not posts:
+        raise LayoutChanged("MAX: ни данные, ни страница канала не распознаны, похоже, изменилась вёрстка")
+    return (title.attributes.get("content") if title else "") or name, sorted(posts, key=stamp)
+
+
+def parse_post_html(html: str, name: str, post_id: str) -> RawPost | None:
+    tree = LexborHTMLParser(html)
+    card = tree.css_first(".card")
+    if card and tree.css_first(".channel-posts") and not card.css_first("time, .paragraph, .photo"):
+        return None  # вместо удалённого поста MAX молча показывает сам канал
+    at = card.css_first("time[datetime]") if card else None
+    if at is None:
+        raise LayoutChanged("MAX: страница поста не распознана, похоже, изменилась вёрстка")
+    text = "\n\n".join(node_text(p) for p in card.css("p.paragraph"))
+    return RawPost(
+        platform="max",
+        source_ext_id=name,
+        ext_id=post_id,
+        url=f"https://max.ru/{name}/{post_id}",
+        published_at=_time(at.attributes.get("datetime")),
+        text=text,
+        links=[a.attributes.get("href") or "" for a in card.css("p.paragraph a[href]")],
+        media=[Media("photo", i.attributes.get("src") or "") for i in card.css("img.photo[src]")],
+    )
+
+
 class MaxCollector:
     """Курсор — время последнего поста в миллисекундах: номера постов в MAX не возрастают."""
 
@@ -153,10 +211,18 @@ class MaxCollector:
         self.http, self.proxy = http, proxy
 
     async def _channel(self, name: str) -> tuple[str, list[RawPost]]:
+        missing = AccessDenied(f"MAX: канал {name} не найден или закрыт")
         resp = await self.http.request("GET", f"https://max.ru/{name}/__data.json", proxy=self.proxy)
-        if resp.status_code == 404 or 300 <= resp.status_code < 400:
-            raise AccessDenied(f"MAX: канал {name} не найден или закрыт")
-        return parse_channel(resp.text, name)
+        if resp.status_code == 404 or 300 <= resp.status_code < 400 or NOT_FOUND.search(resp.text):
+            raise missing
+        try:
+            return parse_channel(resp.text, name)
+        except LayoutChanged as err:
+            log.warning("%s; читаю обычную страницу", err)
+            page = await self.http.request("GET", f"https://max.ru/{name}", proxy=self.proxy)
+            if page.status_code == 404:
+                raise missing from None
+            return parse_html(page.text, name)
 
     async def check(self, ext_id: str) -> SourceInfo:
         title, _ = await self._channel(ext_id)
@@ -164,19 +230,20 @@ class MaxCollector:
 
     async def fetch_new(self, ext_id: str, cursor: str = "", limit: int = 20) -> list[RawPost]:
         _, posts = await self._channel(ext_id)
-        return [p for p in posts if stamp(p) > cursor_int(cursor)][-limit:]
+        fresh = [p for p in posts if stamp(p) > cursor_int(cursor)][-limit:]
+        # на обычной странице тексты обрезаны многоточием: такой пост дочитываем целиком
+        full = [await self.fetch_one(ext_id, p.ext_id) if p.text.endswith("…") else p for p in fresh]
+        return [p for p in full if p]
 
     async def fetch_one(self, ext_id: str, post_id: str) -> RawPost | None:
         resp = await self.http.request(
             "GET", f"https://max.ru/{ext_id}/{post_id}/__data.json", proxy=self.proxy
         )
-        if resp.status_code == 404:
+        if resp.status_code == 404 or NOT_FOUND.search(resp.text):
             return None
-        _, posts = parse_channel(resp.text, ext_id)
+        try:
+            _, posts = parse_channel(resp.text, ext_id)
+        except LayoutChanged:
+            page = await self.http.request("GET", f"https://max.ru/{ext_id}/{post_id}", proxy=self.proxy)
+            return None if page.status_code == 404 else parse_post_html(page.text, ext_id, post_id)
         return next((p for p in posts if p.ext_id == post_id), None)
-
-
-def parse_html(html: str, name: str) -> str:
-    """Запасной путь: из HTML берём хотя бы название, чтобы отличить живой канал от удалённого."""
-    node = LexborHTMLParser(html).css_first('meta[property="og:title"]')
-    return (node.attributes.get("content") or name) if node is not None else ""

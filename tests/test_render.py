@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from helpers import add_source, raw, setup
 
@@ -47,7 +49,14 @@ def test_compose_adds_nothing():
     text = "Завтра, 31 декабря, с 10:00 до 16:00 в посёлке Маслянино не будет электричества по улицам Ленина и Садовая. Причина — ремонт."
     title, body = compose(text)
     joined = f"{title} {body}".replace("…", "").lower()
-    assert set(joined.replace(",", " ").split()) <= set(text.lower().replace(",", " ").split())
+    assert set(re.findall(r"[\w:]+", joined)) <= set(re.findall(r"[\w:]+", text.lower()))
+
+
+def test_title_does_not_break_a_date():
+    title, body = compose(
+        "Ряд клиентских служб регионального Отделения СФР проведут прием граждан во вторник, 5 января. Публикуем график."
+    )
+    assert title.endswith("во вторник, 5 января") and body == "Публикуем график."
 
 
 def test_long_post_is_shortened_with_facts():

@@ -11,6 +11,7 @@ from vestnik.collectors.base import RawPost
 from vestnik.collectors.links import find_links, parse_link
 from vestnik.db import Database
 from vestnik.db.models import Candidate, Post, PostStatus, Source, Topic, now
+from vestnik.pipeline import forbidden
 from vestnik.pipeline.dedup import Known, image_hash
 from vestnik.pipeline.engine import Context, Decision, SourceRules, process
 from vestnik.pipeline.forbidden import PRIVATE
@@ -44,6 +45,15 @@ def rules_for(source: Source) -> SourceRules:
         topic_key=source.topic.key if source.topic else "",
         urgent_to_mixed=source.urgent_to_mixed,
     )
+
+
+def is_gossipy(s: Session, source_id: int, batch: list[RawPost] = ()) -> bool:
+    """Канал, где обсуждают людей: словами всего не перечислить, поэтому и остальное оттуда проверяет человек."""
+    recent = list(
+        s.scalars(select(Post.status).where(Post.source_id == source_id).order_by(Post.id.desc()).limit(100))
+    )
+    bad = recent.count(PostStatus.FORBIDDEN) + sum(bool(forbidden.check(p.text).never) for p in batch)
+    return bad >= 3 and bad >= 0.1 * (len(recent) + len(batch))
 
 
 def build_context(s: Session, source: Source | None, img: str = "") -> Context:
@@ -181,6 +191,7 @@ async def take(
     with db.session() as s:
         fresh_from = now() - timedelta(hours=settings.get(s, "fresh_hours"))
         limit = settings.get(s, "first_import_limit")
+        gossipy = is_gossipy(s, source_id, posts)
     # закреп при подключении обычно старый, в группу его не берём
     fresh = [p for p in posts if p.published_at >= fresh_from and not (first_time and p.is_pinned)]
     allowed = {p.ext_id for p in fresh}
@@ -197,7 +208,7 @@ async def take(
             if s.scalar(select(Post.id).where(Post.source_id == source_id, Post.ext_id == raw.ext_id)):
                 continue
             ctx = build_context(s, source, img)
-            ctx.hint = hint
+            ctx.hint, ctx.gossipy = hint, gossipy
             decision = process(raw, ctx)
             archive = raw.ext_id not in allowed or (first_time and let_out >= limit)
             post = save(s, raw, source, decision, archive=archive, img=img)

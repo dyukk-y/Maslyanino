@@ -174,3 +174,16 @@ async def test_old_doubtful_text_is_not_stored(db):
     with db.session() as s:
         p = s.query(Post).one()
         assert p.status == PostStatus.FORBIDDEN and not p.raw_text
+
+
+async def test_source_that_discusses_people_is_always_moderated(db):
+    """Словами всего не перечислить: из такого канала сам не выходит ни один пост."""
+    sid = setup(db)
+    ask = "Подскажите, во сколько сегодня открывается каток?"
+    gossip = [raw(f"Расскажите про него, занят? {i}") for i in range(4)]
+    await intake.take(db, sid, [raw(ask), *gossip], False)
+    await intake.take(db, sid, [raw("Подскажите, где в Маслянино починить телефон?")], False)
+    with db.session() as s:
+        kept = s.query(Post).filter(Post.status != PostStatus.FORBIDDEN).all()
+        assert [p.status for p in kept] == [PostStatus.REVIEW] * 2
+        assert all("обсуждают людей" in " ".join(p.reasons) for p in kept)

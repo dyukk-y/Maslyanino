@@ -103,6 +103,8 @@ def parse_feed(html: str, name: str) -> tuple[str, list[RawPost]]:
             raise AccessDenied(NO_PREVIEW)
         raise LayoutChanged("Telegram: на странице нет ленты канала, похоже, изменилась вёрстка")
     nodes = tree.css(".tgme_widget_message[data-post]")
+    if not nodes and tree.css_first(".tme_no_messages_found") is not None:
+        return title.text(strip=True), []  # долистали до начала канала
     if not nodes and tree.css_first(".tgme_channel_history .tgme_widget_message_wrap") is not None:
         raise LayoutChanged("Telegram: лента есть, но сообщения не распознаны, похоже, изменилась вёрстка")
     posts = [p for p in (parse_message(n, name) for n in nodes) if p]

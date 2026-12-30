@@ -209,8 +209,13 @@ def test_not_local(text):
 
 
 def test_foreign_news_from_local_source():
-    assert not locality.check("В Бердске открыли новый каток", True)[0]
-    assert locality.check("Еду в Бердск, возьму попутчиков", True)[0]
+    # местный источник пишет о соседях: решает модератор
+    assert process(raw("В Бердске открыли новый каток на площади"), Context()).status == "review"
+    assert (
+        process(raw("В Бердске открыли новый каток"), Context(source=SourceRules(is_local=False))).stage
+        == "местность"
+    )
+    assert locality.check("Еду в Бердск, возьму попутчиков", True) == (True, "")
     ctx = Context(source=SourceRules())
     assert process(raw("Смешное видео про котов и собак", is_repost=True), ctx).stage == "местность"
 

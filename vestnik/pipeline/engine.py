@@ -30,6 +30,7 @@ class Context:
     learned: dict[str, int] = field(default_factory=dict)
     keywords: dict[str, list[str]] = field(default_factory=dict)  # слова тем из панели
     hint: topics.Choice | None = None  # мнение языковой модели; слушаем, только если правила не уверены
+    gossipy: bool = False  # в источнике много обсуждений людей: сам из него не выходит ни один пост
     image_hash: str = ""
     ad_reject: int = 60
     ad_review: int = 30
@@ -113,7 +114,9 @@ def process(raw: RawPost, ctx: Context) -> Decision:
         d.topic, d.confidence = choice.key, choice.confidence
         d.topic_unsure = d.confidence < ctx.topic_min
 
-    review = []
+    review = [why] if why else []
+    if ctx.gossipy:
+        review.append("в источнике обсуждают людей, проверьте пост")
     if ban.manual:
         review.append(f"только вручную: {ban.manual}")
     if d.ad_score >= ctx.ad_review:
