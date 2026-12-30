@@ -193,7 +193,7 @@ async def subs(ctx: Ctx) -> Page:
         user = s.get(User, ctx.user_id) or User(id=ctx.user_id, name=ctx.name)
         s.add(user)
         s.flush()
-        if ctx.arg.startswith("t:"):
+        if ctx.arg.startswith("t-"):
             subscriptions.toggle_topic(s, ctx.user_id, ctx.arg[2:])
         elif ctx.arg == "del":
             s.execute(
@@ -209,7 +209,7 @@ async def subs(ctx: Ctx) -> Page:
         mine = subscriptions.of(s, ctx.user_id)
         chosen = {x.value for x in mine if x.kind == "topic"}
         rows = grid(
-            [btn(("✅ " if t.key in chosen else "") + t.title, "subs", 0, f"t:{t.key}") for t in postable(s)]
+            [btn(("✅ " if t.key in chosen else "") + t.title, "subs", 0, f"t-{t.key}") for t in postable(s)]
         )
         rows += [[btn(f"✖️ {x.value}", "subs", x.id, "del")] for x in mine if x.kind == "word"]
         digest = {

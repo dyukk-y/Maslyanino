@@ -15,13 +15,13 @@ MAX_PHOTOS = 5
 STATUS = {"review": "🕓 на проверке", "active": "✅ в группе", "expired": "⌛️ срок вышел"}
 
 
-async def step(ctx: Ctx, handler: str, text: str, buttons: list | None = None, **more) -> Page:
+async def step(ctx: Ctx, handler: str, prompt: str, buttons: list | None = None, **more) -> Page:
     """Следующий шаг: всё собранное остаётся в состоянии."""
     data = {**ctx.data, **more, "handler": handler}
     await ctx.state.set_state(Ask.waiting)
     await ctx.state.set_data(data)
     ctx.data = data
-    return Page(text, [*([buttons] if buttons else []), CANCEL])
+    return Page(prompt, [*([buttons] if buttons else []), CANCEL])
 
 
 def _text(ctx: Ctx) -> str:
