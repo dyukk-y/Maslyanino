@@ -32,7 +32,7 @@ def due_sources(s: Session) -> list[int]:
     return list(
         s.scalars(
             select(Source.id)
-            .where(Source.enabled, Source.next_poll_at <= now())
+            .where(Source.enabled, Source.method != "bot", Source.next_poll_at <= now())
             .order_by(Source.next_poll_at)
         )
     )

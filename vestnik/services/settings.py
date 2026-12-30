@@ -26,6 +26,7 @@ DEFAULTS: dict[str, object] = {
     "ad_remind_hours": 24,
     "welcome_text": "Добро пожаловать в «Вестник Маслянино»! Нажмите кнопку ниже, чтобы писать в группе.",
     "rules_text": "Уважайте соседей. Реклама — только через администратора. Объявления — в темы по смыслу.",
+    "chat_guard": False,  # модерация чата; включает владелец
     "newcomer_hours": 24,
     "captcha_minutes": 10,
     "flood_messages": 6,

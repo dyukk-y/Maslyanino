@@ -16,3 +16,12 @@ def db(tmp_path):
 def fake_http():
     """fake_http(обработчик) → клиент, который никогда не ходит в сеть."""
     return lambda handler: Http(min_gap=0, transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture
+def world(tmp_path):
+    from fake_tg import World
+
+    w = World(tmp_path)
+    yield w
+    w.db.close()

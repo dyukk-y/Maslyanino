@@ -291,6 +291,7 @@ def upgrade() -> None:
         sa.Column("attempts", sa.Integer(), nullable=False),
         sa.Column("thread_id", sa.Integer(), nullable=True),
         sa.Column("message_ids", sa.JSON(), nullable=False),
+        sa.Column("with_media", sa.Boolean(), nullable=False),
         sa.Column("error", sa.Text(), nullable=False),
         sa.Column("sent_at", vestnik.db.models.UTCDateTime(), nullable=True),
         sa.Column("created_at", vestnik.db.models.UTCDateTime(), nullable=False),

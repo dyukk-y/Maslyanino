@@ -181,6 +181,7 @@ class Publication(Base):
     attempts: Mapped[int] = mapped_column(default=0)
     thread_id: Mapped[int | None]
     message_ids: Mapped[list] = mapped_column(JSON, default=list)
+    with_media: Mapped[bool] = mapped_column(default=False)
     error: Mapped[str] = mapped_column(default="")
     sent_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
