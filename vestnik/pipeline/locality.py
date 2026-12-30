@@ -27,6 +27,10 @@ def mentions_local(text: str) -> bool:
     return bool(STRONG.search(low(text)))
 
 
+def mentions_region(text: str) -> bool:
+    return bool(OBLAST.search(low(text)))
+
+
 def check(text: str, source_is_local: bool) -> tuple[bool, str]:
     """(проходит, причина). Причина у прошедшего поста значит «пусть решит модератор»."""
     t = low(text)

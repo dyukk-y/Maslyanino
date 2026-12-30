@@ -91,7 +91,9 @@ def process(raw: RawPost, ctx: Context) -> Decision:
         return _stop(d, "rejected", "мусор", [reason])
 
     local = locality.mentions_local(raw.text)
-    if junk.is_foreign_repost(raw.is_repost, local):
+    foreign = junk.is_foreign_repost(raw.is_repost, local)
+    region = src.is_local and locality.mentions_region(raw.text)
+    if foreign and not region:
         return _stop(d, "rejected", "местность", ["репост без связи с округом"])
     ok, why = locality.check(raw.text, src.is_local)
     if not ok:
@@ -115,6 +117,8 @@ def process(raw: RawPost, ctx: Context) -> Decision:
         d.topic_unsure = d.confidence < ctx.topic_min
 
     review = [why] if why else []
+    if foreign:
+        review.append("репост о всей области")
     if ctx.gossipy:
         review.append("в источнике обсуждают людей, проверьте пост")
     if ban.manual:

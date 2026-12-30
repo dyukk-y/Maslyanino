@@ -5,6 +5,8 @@ import re
 from vestnik.collectors.links import parse_link
 from vestnik.pipeline.text import EMOJI, HASHTAG, URL, low
 
+EMOJI_EDGE = EMOJI.pattern[:-2] + r"\s]"
+
 # строка целиком — призыв паблика, а не новость
 TAIL_LINE = re.compile(
     r"подпи(?:сывай|шись|шитесь|саться|ска)|предложи(?:ть|те)? (?:нам )?(?:свою )?новост|прислать новост|присылайте (?:свои )?(?:новост|фото|видео)"
@@ -14,6 +16,8 @@ TAIL_LINE = re.compile(
     r"|не забудьте подписаться|будьте в курсе (?:всех )?(?:новостей|событий)|источник:|^фото:|^видео:|^#?анон(?:имно)?$|^репост$"
 )
 KEYCAP = re.compile("([0-9])\ufe0f?\u20e3")
+# один набор знаков, а не «(эмодзи+ пробелы*)+»: на гирлянде из 20 знаков такой шаблон зависал насмерть
+EDGES = re.compile(rf"^{EMOJI_EDGE}+|{EMOJI_EDGE}+$")
 MAX_TAIL = 140
 
 
@@ -27,7 +31,7 @@ def _is_tail(line: str) -> bool:
 def _emoji(text: str) -> str:
     """Одиночный знак внутри строки оставляем, гирлянды и украшения по краям убираем."""
     text = KEYCAP.sub(r"\1. ", text)
-    text = re.sub(rf"^(?:{EMOJI.pattern}\s*)+|(?:\s*{EMOJI.pattern})+$", "", text)
+    text = EDGES.sub("", text)
     return EMOJI.sub(lambda m: m[0] if len(m[0].replace("\ufe0f", "")) == 1 else " ", text)
 
 

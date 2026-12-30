@@ -94,7 +94,9 @@ def full_names(text: str) -> list[str]:
     cap = r"[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?"
     for m in re.finditer(rf"\b({cap})\s+({cap})\b", text):
         tags = [{g for g in ("Name", "Surn", "Patr") if g in parse_word(w.lower()).tag} for w in m.groups()]
-        if tags[0] and tags[1]:
+        # фамилии вроде «Полевой» и редкие фамилии словарь за фамилии не считает
+        rare = "Name" in tags[0] and "Geox" not in parse_word(m.group(2).lower()).tag
+        if tags[0] and (tags[1] or rare):
             out.append(m.group(0))
     out += re.findall(rf"\b{cap}\s+[А-ЯЁ]\.\s?[А-ЯЁ]\.", text)
     out += re.findall(rf"\b[А-ЯЁ]\.\s?[А-ЯЁ]\.\s?{cap}\b", text)
