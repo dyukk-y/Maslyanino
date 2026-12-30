@@ -5,9 +5,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-data/
-backups/
-preview/
+/data/
+/backups/
+/preview/
 *.db
 *.db-wal
 *.db-shm
