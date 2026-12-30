@@ -13,6 +13,8 @@ from vestnik.db import Database
 from vestnik.db.models import Candidate, Post, PostStatus, Source, Topic, now
 from vestnik.pipeline.dedup import Known, image_hash
 from vestnik.pipeline.engine import Context, Decision, SourceRules, process
+from vestnik.pipeline.forbidden import PRIVATE
+from vestnik.pipeline.topics import Choice
 from vestnik.publisher.render import compose
 from vestnik.services import learning, queue, search, settings
 from vestnik.services.polling import commit_cursor
@@ -20,6 +22,7 @@ from vestnik.services.topics import by_key
 
 log = logging.getLogger(__name__)
 FetchImage = Callable[[str], Awaitable[bytes | None]]
+AskTopic = Callable[[str, dict[str, str]], Awaitable[Choice | None]]
 LIVE = (PostStatus.ARCHIVED, PostStatus.PREVIEW, PostStatus.REVIEW, PostStatus.QUEUED, PostStatus.PUBLISHED)
 
 
@@ -97,7 +100,8 @@ def save(
         image_hash=img,
     )
     s.add(post)
-    if d.status == "forbidden":
+    # старое сомнительное о людях никто проверять не будет, поэтому и хранить его незачем
+    if d.status == "forbidden" or (archive and any(PRIVATE in r for r in d.reasons)):
         post.status = PostStatus.FORBIDDEN  # ни текста, ни картинок, ни ссылки
         post.url = ""
         s.flush()
@@ -171,6 +175,7 @@ async def take(
     posts: list[RawPost],
     first_time: bool,
     fetch_image: FetchImage | None = None,
+    ask_topic: AskTopic | None = None,
 ) -> list[int]:
     """Обрабатывает новые посты источника от старых к новым. Возвращает ID сохранённых."""
     with db.session() as s:
@@ -185,11 +190,15 @@ async def take(
         posts = sorted(posts, key=lambda p: p.published_at, reverse=True)
     for raw in posts:
         img = await _hash_first_photo(raw, fetch_image)
+        hint = await _topic_hint(db, source_id, raw, img, ask_topic) if raw.ext_id in allowed else None
+        # разбор и запись идут без ожиданий между ними: иначе один пост с двух площадок вышел бы дважды
         with db.session() as s:
             source = s.get(Source, source_id)
             if s.scalar(select(Post.id).where(Post.source_id == source_id, Post.ext_id == raw.ext_id)):
                 continue
-            decision = process(raw, build_context(s, source, img))
+            ctx = build_context(s, source, img)
+            ctx.hint = hint
+            decision = process(raw, ctx)
             archive = raw.ext_id not in allowed or (first_time and let_out >= limit)
             post = save(s, raw, source, decision, archive=archive, img=img)
             if not archive and decision.status in ("ok", "review"):
@@ -201,6 +210,20 @@ async def take(
     with db.session() as s:
         commit_cursor(s, source_id, posts)
     return saved
+
+
+async def _topic_hint(
+    db: Database, source_id: int, raw: RawPost, img: str, ask: AskTopic | None
+) -> Choice | None:
+    """Спрашивает модель, только если тема — единственное, что мешает посту выйти."""
+    if ask is None:
+        return None
+    with db.session() as s:
+        d = process(raw, build_context(s, s.get(Source, source_id), img))
+        if not d.topic_unsure or len(d.reasons) != 1:
+            return None
+        names = {t.key: t.title for t in s.scalars(select(Topic).where(Topic.postable))}
+    return await ask(d.text, names)
 
 
 async def _hash_first_photo(raw: RawPost, fetch_image: FetchImage | None) -> str:

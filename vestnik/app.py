@@ -21,15 +21,17 @@ from vestnik.config import TZ, Env
 from vestnik.db import Database
 from vestnik.db.models import Post, PostStatus, Publication, PubState, Source, now
 from vestnik.pipeline.clean import clean
+from vestnik.pipeline.forbidden import PRIVATE
 from vestnik.pipeline.text import text_hash
 from vestnik.publisher import sender
-from vestnik.services import backup, intake, polling, queue, settings
+from vestnik.services import backup, intake, optional, polling, queue, settings
 from vestnik.services.topics import ensure_defaults
 
 log = logging.getLogger(__name__)
 POLL_EVERY, PUBLISH_EVERY, CARE_EVERY = 20, 10, 300
 REVIEW_NOTE_EVERY = timedelta(minutes=30)
 KEEP_REJECTED = timedelta(days=30)
+KEEP_PRIVATE = timedelta(days=3)
 
 
 def make_bot(env: Env) -> Bot | None:
@@ -92,7 +94,9 @@ async def poll_source(app: App, source_id: int) -> int:
                 f"Источник «{title}» остановлен после {polling.MAX_ERRORS} ошибок подряд: {result.error}"
             )
         return 0
-    saved = await intake.take(app.db, source_id, result.new_posts, result.first_time, app.fetch_image)
+    saved = await intake.take(
+        app.db, source_id, result.new_posts, result.first_time, app.fetch_image, app.ask_topic
+    )
     if saved:
         app.wake.set()
         await _refresh_marks(app, saved)
@@ -235,8 +239,17 @@ def forget_old(app: App) -> None:
             )
         )
         for p in old:
-            p.raw_text = p.body = p.norm_text = ""
-            p.media = []
+            title = p.title
+            p.erase()
+            p.title = title
+        # сомнительное о людях, на которое три дня никто не ответил, стираем совсем
+        waiting = select(Post).where(
+            Post.status.in_((PostStatus.REVIEW, PostStatus.PREVIEW)), Post.created_at < now() - KEEP_PRIVATE
+        )
+        for p in s.scalars(waiting):
+            if any(PRIVATE in r for r in p.reasons or []):
+                p.erase()
+                p.status, p.stage = PostStatus.FORBIDDEN, "запрещено"
 
 
 async def care(app: App) -> None:
@@ -244,6 +257,7 @@ async def care(app: App) -> None:
 
     jobs = [
         watch_sources,
+        optional.max_channels,
         remind_moderators,
         adrequests.remind,
         listings.expire,
@@ -311,9 +325,7 @@ async def main(env: Env) -> None:
             "queue",
         )
     await _set_commands(app.bot)
-    from vestnik.services.optional import attach
-
-    await attach(app)
+    await optional.attach(app)
     dp = make_dispatcher(app)
     stop = asyncio.Event()
     tasks = [
@@ -330,6 +342,7 @@ async def main(env: Env) -> None:
         await asyncio.wait(tasks, timeout=30)
         for t in tasks:
             t.cancel()
+        await optional.detach(app)
         await app.registry.close()
         app.db.close()
         log.info("бот остановлен")

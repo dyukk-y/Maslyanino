@@ -71,6 +71,10 @@ class FakeSession(BaseSession):
                 username="vestnik_bot",
                 can_read_all_group_messages=True,
             )
+        if name == "GetFile":
+            from aiogram.types import File
+
+            return File(file_id=method.file_id, file_unique_id="x", file_path="x.jpg")
         if name == "GetChat":
             from aiogram.types import ChatFullInfo
 

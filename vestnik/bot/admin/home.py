@@ -184,6 +184,7 @@ EDITABLE = {
     "raid_joins": "Массовый заход: человек",
     "raid_seconds": "Массовый заход: за секунд",
     "llm_daily_limit_rub": "Языковая модель: лимит в день, ₽",
+    "llm_rub_per_usd": "Языковая модель: рублей за доллар",
 }
 KEYS = list(EDITABLE)
 

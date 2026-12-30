@@ -104,11 +104,13 @@ def mark_line(marks: list[Mark]) -> str:
     """`ВК · Название, MAX · Название` — не больше двух источников."""
     items, seen = [], set()
     for m in marks:
-        if (m.platform, m.title) in seen or not m.url:
+        if (m.platform, m.title) in seen:
             continue
         seen.add((m.platform, m.title))
         name = escape(cut_words(m.title or "источник", 60), quote=False)
-        items.append(f'{PLATFORM_NAMES.get(m.platform, "")} · <a href="{escape(m.url)}">{name}</a>')
+        # у закрытого канала MAX публичной ссылки нет, но назвать источник всё равно нужно
+        name = f'<a href="{escape(m.url)}">{name}</a>' if m.url else name
+        items.append(f"{PLATFORM_NAMES.get(m.platform, '')} · {name}")
     return f"<i>{', '.join(items[:2])}</i>" if items else ""
 
 

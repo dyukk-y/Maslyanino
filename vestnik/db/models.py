@@ -169,6 +169,11 @@ class Post(Base):
     source: Mapped[Source | None] = relationship()
     topic: Mapped[Topic | None] = relationship()
 
+    def erase(self) -> None:
+        """Стирает содержимое. Остаётся хеш, чтобы тот же текст узнать снова."""
+        self.raw_text = self.title = self.body = self.norm_text = self.url = self.image_hash = ""
+        self.media = []
+
 
 class Publication(Base):
     __tablename__ = "publications"

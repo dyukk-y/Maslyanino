@@ -1,6 +1,6 @@
 """Выбор адаптера по площадке."""
 
-from vestnik.collectors.base import AccessDenied, Collector, RawPost
+from vestnik.collectors.base import AccessDenied, CollectError, Collector, RawPost, SourceInfo
 from vestnik.collectors.http import Http
 from vestnik.collectors.max import MaxCollector, stamp
 from vestnik.collectors.telegram import TelegramCollector
@@ -23,6 +23,19 @@ class Registry:
         if platform == "max" and method in ("", "web"):
             return MaxCollector(self.http, proxy)
         raise AccessDenied(f"способ чтения «{method}» для этой площадки не включён")
+
+    async def find(self, platform: str, ext_id: str, proxy: str = "") -> SourceInfo:
+        """Проверяет ссылку обычным способом, а если не вышло — подключёнными необязательными."""
+        try:
+            return await self.get(platform, "", proxy).check(ext_id)
+        except CollectError as first:
+            for (name, _), reader in self.extra.items():
+                if name == platform:
+                    try:
+                        return await reader.check(ext_id)
+                    except CollectError:
+                        continue
+            raise first
 
     async def close(self) -> None:
         await self.http.close()

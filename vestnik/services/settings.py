@@ -40,6 +40,7 @@ DEFAULTS: dict[str, object] = {
     "mute_hours": 24,
     "warn_days": 30,
     "llm_daily_limit_rub": 30,
+    "llm_rub_per_usd": 100,  # с запасом: лимит лучше недобрать, чем превысить
 }
 
 

@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from vestnik.db.models import Post, PostStatus, Topic
+from vestnik.pipeline.forbidden import PRIVATE as PRIVATE_NOTE
 from vestnik.pipeline.forbidden import check as forbidden_check
 from vestnik.pipeline.text import text_hash
 from vestnik.publisher.render import compose
@@ -49,6 +50,9 @@ def approve(s: Session, post_id: int, by: int) -> Post:
 
 def reject(s: Session, post_id: int, by: int, reason: str = "отклонено модератором") -> Post:
     post = _claim(s, post_id, OPEN, PostStatus.REJECTED, by)
+    if PRIVATE_NOTE in " ".join(post.reasons or []):
+        post.erase()
+        post.status, reason = PostStatus.FORBIDDEN, "обсуждение частного человека"
     post.stage, post.reasons = "модератор", [reason]
     audit.record(s, by, "post.reject", post_id, reason=reason)
     return post
@@ -114,8 +118,8 @@ def forget(s: Session, post_id: int, by: int) -> Post | None:
         return None
     post.text_hash = post.text_hash or text_hash(post.raw_text)
     post.status, post.stage, post.decided_by = PostStatus.REMOVED, "удалено по просьбе", by
-    post.raw_text = post.title = post.body = post.norm_text = ""
-    post.media, post.reasons = [], []
+    post.erase()
+    post.reasons = []
     search.unindex(s, post_id)
     audit.record(s, by, "post.forget", post_id)
     return post

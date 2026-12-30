@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from html import escape
 
@@ -13,6 +14,7 @@ from vestnik.collectors.base import CollectError
 from vestnik.collectors.registry import Registry
 from vestnik.config import Env
 from vestnik.db import Database
+from vestnik.pipeline.topics import Choice
 from vestnik.services import roles
 from vestnik.services.logs import scrub
 
@@ -27,6 +29,8 @@ class App:
     env: Env
     username: str = ""
     wake: asyncio.Event = field(default_factory=asyncio.Event)  # будит публикацию сразу после решения
+
+    ask_topic: Callable[[str, dict[str, str]], Awaitable[Choice | None]] | None = None  # языковая модель
 
     _tasks: set = field(default_factory=set)
 
@@ -49,6 +53,13 @@ class App:
             try:
                 return (await self.bot.download(url[3:])).read()
             except TelegramAPIError as e:
+                log.info("картинка не загружена: %s", e)
+                return None
+        if url.startswith("telethon:"):
+            reader = self.registry.extra.get(("tg", "telethon"))
+            try:
+                return await reader.download(url) if reader else None
+            except CollectError as e:
                 log.info("картинка не загружена: %s", e)
                 return None
         try:

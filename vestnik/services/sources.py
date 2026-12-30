@@ -49,7 +49,7 @@ async def add(db: Database, registry: Registry, link: str) -> Added:
         return Added(link, error="не похоже на ссылку ВК, Telegram или MAX")
     platform, ext_id = parsed
     try:
-        info: SourceInfo = await registry.get(platform).check(ext_id)
+        info: SourceInfo = await registry.find(platform, ext_id)
         posts = await registry.get(platform, info.method).fetch_new(info.ext_id, "", 10)
     except CollectError as e:
         return Added(link, error=str(e))
@@ -100,7 +100,7 @@ async def preview_link(
     if not parsed:
         raise CollectError("не похоже на ссылку ВК, Telegram или MAX")
     platform, ext_id = parsed
-    info = await registry.get(platform).check(ext_id)
+    info = await registry.find(platform, ext_id)
     posts = await registry.get(platform, info.method).fetch_new(info.ext_id, "", limit)
     ctx = Context(
         source=SourceRules(ext_id=info.ext_id, platform=platform, is_local=looks_local(info.title, posts))

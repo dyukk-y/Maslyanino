@@ -28,6 +28,12 @@ def parse_word(word: str):
     return _morph.parse(word)[0]
 
 
+@lru_cache(maxsize=20_000)
+def parses(word: str) -> list:
+    """Метки всех вероятных разборов: «свету» — и свет, и Света."""
+    return [p.tag for p in _morph.parse(word)]
+
+
 def lemma(word: str) -> str:
     return parse_word(word).normal_form.replace("ё", "е")
 

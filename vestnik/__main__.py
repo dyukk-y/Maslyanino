@@ -1,4 +1,4 @@
-"""python -m vestnik [run | doctor | preview <ссылка>]"""
+"""python -m vestnik [run | doctor | preview <ссылка> | telethon-login]"""
 
 import argparse
 import asyncio
@@ -13,11 +13,14 @@ from vestnik.services.logs import setup_logging
 async def doctor() -> int:
     from vestnik.app import make_app
     from vestnik.services.doctor import run_checks
+    from vestnik.services.optional import attach, detach
 
     app = make_app(env())
     try:
+        await attach(app)
         checks = await run_checks(app, deep=True)
     finally:
+        await detach(app)
         await app.registry.close()
         if app.bot:
             await app.bot.session.close()
@@ -57,11 +60,31 @@ async def preview(link: str, own_topic: bool, limit: int) -> int:
     return 0
 
 
+async def telethon_login() -> int:
+    """Вход отдельного аккаунта: телефон и код спрашивает сам Telethon."""
+    e = env()
+    if not e.telethon_api_id or not e.telethon_api_hash.get_secret_value():
+        print(
+            "❌ Заполните TELETHON_API_ID и TELETHON_API_HASH в .env (my.telegram.org → API development tools)"
+        )
+        return 1
+    from vestnik.services.optional import telethon_client
+
+    print("Берите отдельный аккаунт, не свой: Telegram может его заблокировать.")
+    e.data_dir.mkdir(parents=True, exist_ok=True)
+    client = telethon_client(e)
+    await client.start()
+    await client.disconnect()
+    print("✅ Вход выполнен. Включите TELETHON_ENABLED=true и перезапустите бота.")
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="vestnik", description="Бот «Вестник Маслянино»")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("run", help="запустить бота (по умолчанию)")
     sub.add_parser("doctor", help="проверить настройку")
+    sub.add_parser("telethon-login", help="войти отдельным аккаунтом Telegram (необязательный модуль)")
     pv = sub.add_parser("preview", help="показать, что вышло бы из источника")
     pv.add_argument("link")
     pv.add_argument("--own-topic", action="store_true", help="как в теме одного сообщества, без пометки")
@@ -76,6 +99,8 @@ def main() -> int:
         return asyncio.run(doctor())
     if args.cmd == "preview":
         return asyncio.run(preview(args.link, args.own_topic, args.limit))
+    if args.cmd == "telethon-login":
+        return asyncio.run(telethon_login())
     from vestnik.app import main as run
 
     asyncio.run(run(settings))

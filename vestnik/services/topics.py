@@ -41,13 +41,15 @@ def marks_for(s: Session, post: Post) -> list[Mark]:
     """Пометка источника: пусто в теме одного сообщества и у постов жителей."""
     if post.source_id is None or post.topic is None or is_single(s, post.topic):
         return []
-    marks = [Mark(post.platform, post.source.title or post.source.ext_id, post.url)]
+    marks = [Mark(post.platform, post.source.title or post.source.ext_id, post.url or post.source.url)]
     twins = s.scalars(
         select(Post)
         .where(Post.duplicate_of == post.id, Post.status == PostStatus.DUPLICATE)
         .order_by(Post.id)
     )
-    marks += [Mark(p.platform, p.source.title or p.source.ext_id, p.url) for p in twins if p.source]
+    marks += [
+        Mark(p.platform, p.source.title or p.source.ext_id, p.url or p.source.url) for p in twins if p.source
+    ]
     return marks
 
 

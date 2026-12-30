@@ -29,6 +29,7 @@ class Context:
     labelled: Callable[[str], bool | None] = lambda _hash: None  # решение модератора по точному тексту
     learned: dict[str, int] = field(default_factory=dict)
     keywords: dict[str, list[str]] = field(default_factory=dict)  # слова тем из панели
+    hint: topics.Choice | None = None  # мнение языковой модели; слушаем, только если правила не уверены
     image_hash: str = ""
     ad_reject: int = 60
     ad_review: int = 30
@@ -44,6 +45,7 @@ class Decision:
     text: str = ""
     topic: str = ""
     confidence: int = 0
+    topic_unsure: bool = False
     urgent: bool = False
     ad_score: int = 0
     text_hash: str = ""
@@ -106,7 +108,10 @@ def process(raw: RawPost, ctx: Context) -> Decision:
     if src.topic_key and not (d.urgent and src.urgent_to_mixed):
         d.topic, d.confidence = src.topic_key, 100
     else:
+        if choice.confidence < ctx.topic_min and ctx.hint and ctx.hint.confidence >= ctx.topic_min:
+            choice = ctx.hint
         d.topic, d.confidence = choice.key, choice.confidence
+        d.topic_unsure = d.confidence < ctx.topic_min
 
     review = []
     if ban.manual:
@@ -115,7 +120,7 @@ def process(raw: RawPost, ctx: Context) -> Decision:
         review.append("похоже на рекламу: " + "; ".join(verdict.reasons))
     if hidden:
         review.append("убраны чужие контакты")
-    if d.confidence < ctx.topic_min:
+    if d.topic_unsure:
         review.append(f"тема под вопросом ({choice.why})")
     if review:
         return _stop(d, "review", "проверка", review)
